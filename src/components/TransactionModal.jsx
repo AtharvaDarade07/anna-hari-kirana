@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { motion } from 'motion/react'
 import {
   AlertCircle,
   CheckCircle2,
@@ -91,6 +92,8 @@ export default function TransactionModal({
       note: confirmation.note,
       paymentMode: confirmation.paymentMode,
       lang,
+      shareToken: customer.share_token,
+      accessCode: customer.access_code,
     })
   }, [confirmation, customer, lang])
 
@@ -171,7 +174,6 @@ export default function TransactionModal({
         return
       }
 
-      // Re-query exact live balance from customer_balances view
       let updatedBalance = null
       let balanceError = false
       const { data: balanceRow, error: balErr } = await supabase
@@ -205,27 +207,37 @@ export default function TransactionModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[1px] sm:items-center sm:p-4"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-brand-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={handleBackdropClick}
       role="dialog"
       aria-modal="true"
       aria-labelledby="tx-modal-title"
     >
-      <div className="flex max-h-[92dvh] w-full max-w-md flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl">
+      <motion.div
+        initial={{ opacity: 0, y: 48, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 32, scale: 0.96 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+        className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-brand-900/10 bg-white shadow-2xl sm:rounded-3xl"
+      >
         {/* Header */}
         <div
-          className={`flex shrink-0 items-center justify-between rounded-t-2xl border-b px-5 py-4 ${
+          className={`flex shrink-0 items-center justify-between border-b px-5 py-4 ${
             isCredit
-              ? 'border-orange-200 bg-orange-50'
-              : 'border-emerald-200 bg-emerald-50'
+              ? 'border-orange-200 bg-gradient-to-r from-orange-50 to-amber-50'
+              : 'border-emerald-200 bg-gradient-to-r from-emerald-50 to-cream'
           }`}
         >
           <div className="min-w-0">
             <h2
               id="tx-modal-title"
-              className={`text-lg font-bold ${
-                isCredit ? 'text-orange-800' : 'text-emerald-800'
+              className={`text-lg font-extrabold ${
+                isCredit ? 'text-orange-800' : 'text-brand-900'
               }`}
             >
               {confirmation
@@ -243,7 +255,7 @@ export default function TransactionModal({
             onClick={onClose}
             disabled={saving}
             aria-label="Close modal"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-800 disabled:opacity-50"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-white/80 hover:text-slate-800 disabled:opacity-50"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -252,19 +264,24 @@ export default function TransactionModal({
         {/* Success Confirmation View */}
         {confirmation ? (
           <div className="space-y-4 overflow-y-auto px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-5 sm:pb-5">
-            <div className="text-center">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 24 }}
+              className="text-center"
+            >
               <CheckCircle2
                 className={`mx-auto h-12 w-12 ${
                   isCredit ? 'text-orange-600' : 'text-emerald-600'
                 }`}
                 aria-hidden="true"
               />
-              <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 {isEdit ? 'Updated' : 'Recorded'}{' '}
                 {isCredit ? 'Credit Given' : 'Payment Received'}
               </p>
               <p
-                className={`mt-0.5 text-3xl font-bold tabular-nums ${
+                className={`mt-0.5 text-3xl font-extrabold tabular-nums ${
                   isCredit ? 'text-orange-600' : 'text-emerald-600'
                 }`}
               >
@@ -282,17 +299,15 @@ export default function TransactionModal({
                     .join(' · ')}
                 </p>
               )}
-            </div>
+            </motion.div>
 
             {/* Updated Live Balance */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center">
-              <p className="text-xs font-medium text-slate-500">
-                Updated Balance
-              </p>
+            <div className="rounded-2xl border border-brand-900/10 bg-cream px-4 py-3 text-center">
+              <p className="text-xs font-medium text-slate-500">Updated Balance</p>
               {confirmation.updatedBalance !== null ? (
                 <>
                   <p
-                    className={`mt-0.5 text-xl font-bold tabular-nums ${
+                    className={`mt-0.5 text-2xl font-extrabold tabular-nums ${
                       confirmation.updatedBalance > 0
                         ? 'text-orange-600'
                         : confirmation.updatedBalance < 0
@@ -325,15 +340,15 @@ export default function TransactionModal({
               )}
             </div>
 
-            {/* Language chip + Message preview */}
+            {/* Language chip + Message preview + Real anchor link */}
             {waUrl && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-600">
-                    WhatsApp Message Language
+                  <span className="text-xs font-semibold text-slate-600">
+                    WhatsApp Language
                   </span>
                   <div
-                    className="flex h-8 items-center rounded-full border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold"
+                    className="flex h-8 items-center rounded-full border border-brand-900/15 bg-slate-100 p-0.5 text-[11px] font-semibold"
                     role="group"
                     aria-label="WhatsApp message language"
                   >
@@ -343,7 +358,7 @@ export default function TransactionModal({
                       aria-pressed={lang === 'mr'}
                       className={`h-full rounded-full px-2.5 transition-colors ${
                         lang === 'mr'
-                          ? 'bg-emerald-600 text-white'
+                          ? 'bg-brand-900 text-white'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
@@ -355,7 +370,7 @@ export default function TransactionModal({
                       aria-pressed={lang === 'en'}
                       className={`h-full rounded-full px-2.5 transition-colors ${
                         lang === 'en'
-                          ? 'bg-emerald-600 text-white'
+                          ? 'bg-brand-900 text-white'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
@@ -364,7 +379,7 @@ export default function TransactionModal({
                   </div>
                 </div>
 
-                <pre className="whitespace-pre-wrap rounded-xl border border-emerald-100 bg-emerald-50/50 px-3 py-2.5 font-sans text-xs leading-relaxed text-slate-700">
+                <pre className="whitespace-pre-wrap break-words rounded-2xl border border-emerald-200/70 bg-emerald-50/60 px-3.5 py-2.5 font-sans text-xs leading-relaxed text-slate-700">
                   {waMessage}
                 </pre>
 
@@ -372,7 +387,7 @@ export default function TransactionModal({
                   href={waUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 active:bg-emerald-800"
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition-colors hover:bg-emerald-700 active:bg-emerald-800"
                 >
                   <MessageCircle className="h-5 w-5" aria-hidden="true" />
                   <span>Send WhatsApp to +91 {normalizedPhone}</span>
@@ -383,7 +398,7 @@ export default function TransactionModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-12 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:bg-slate-100"
+              className="flex h-12 w-full items-center justify-center rounded-full border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:bg-slate-100"
             >
               Done
             </button>
@@ -398,19 +413,19 @@ export default function TransactionModal({
             <div>
               <label
                 htmlFor="tx-amount"
-                className="mb-1.5 block text-sm font-medium text-slate-700"
+                className="mb-1.5 block text-sm font-semibold text-slate-700"
               >
                 Amount <span className="text-red-500">*</span>
               </label>
               <div
-                className={`flex h-14 items-center overflow-hidden rounded-xl border-2 bg-white transition-colors ${
+                className={`flex h-14 items-center overflow-hidden rounded-2xl border-2 bg-white transition-all ${
                   isCredit
                     ? 'border-orange-300 focus-within:border-orange-600 focus-within:ring-2 focus-within:ring-orange-600/20'
                     : 'border-emerald-300 focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/20'
                 }`}
               >
                 <span
-                  className={`flex h-full select-none items-center pl-4 pr-2 text-2xl font-bold ${
+                  className={`flex h-full select-none items-center pl-4 pr-2 text-2xl font-extrabold ${
                     isCredit ? 'text-orange-600' : 'text-emerald-600'
                   }`}
                   aria-hidden="true"
@@ -429,14 +444,14 @@ export default function TransactionModal({
                   autoFocus
                   required
                   disabled={saving}
-                  className="h-full w-full bg-transparent pr-4 text-2xl font-bold tabular-nums text-slate-900 placeholder:text-slate-300 focus:outline-none disabled:bg-slate-50"
+                  className="h-full w-full bg-transparent pr-4 text-2xl font-extrabold tabular-nums text-slate-900 placeholder:text-slate-300 focus:outline-none disabled:bg-slate-50"
                 />
               </div>
             </div>
 
             {!isCredit && (
               <div>
-                <span className="mb-1.5 block text-sm font-medium text-slate-700">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">
                   Payment Mode
                 </span>
                 <div className="grid grid-cols-3 gap-2" role="group" aria-label="Payment mode">
@@ -449,9 +464,9 @@ export default function TransactionModal({
                         onClick={() => setPaymentMode(mode.value)}
                         aria-pressed={selected}
                         disabled={saving}
-                        className={`flex h-11 items-center justify-center rounded-xl border text-sm font-semibold transition-colors ${
+                        className={`flex h-11 items-center justify-center rounded-xl border text-sm font-semibold transition-all ${
                           selected
-                            ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
+                            ? 'border-brand-900 bg-brand-900 text-white shadow-xs'
                             : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
@@ -466,7 +481,7 @@ export default function TransactionModal({
             <div>
               <label
                 htmlFor="tx-note"
-                className="mb-1.5 block text-sm font-medium text-slate-700"
+                className="mb-1.5 block text-sm font-semibold text-slate-700"
               >
                 Note <span className="text-xs font-normal text-slate-400">(optional)</span>
               </label>
@@ -477,14 +492,14 @@ export default function TransactionModal({
                 onChange={(e) => setNote(e.target.value)}
                 placeholder={isCredit ? 'e.g. Atta, oil, sugar' : 'e.g. Full settlement'}
                 disabled={saving}
-                className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 disabled:bg-slate-50"
+                className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 placeholder:text-slate-400 transition-all focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-700/20 disabled:bg-slate-50"
               />
             </div>
 
             <div>
               <label
                 htmlFor="tx-datetime"
-                className="mb-1.5 block text-sm font-medium text-slate-700"
+                className="mb-1.5 block text-sm font-semibold text-slate-700"
               >
                 Date &amp; Time (IST)
               </label>
@@ -498,7 +513,7 @@ export default function TransactionModal({
                 }}
                 required
                 disabled={saving}
-                className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 disabled:bg-slate-50"
+                className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 transition-all focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-700/20 disabled:bg-slate-50"
               />
             </div>
 
@@ -517,17 +532,17 @@ export default function TransactionModal({
                 type="button"
                 onClick={onClose}
                 disabled={saving}
-                className="flex h-12 flex-1 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
+                className="flex h-12 flex-1 items-center justify-center rounded-full border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className={`flex h-12 flex-[1.5] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-white shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
+                className={`flex h-12 flex-[1.5] items-center justify-center gap-2 rounded-full px-4 text-sm font-bold text-white shadow-md transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                   isCredit
-                    ? 'bg-orange-600 hover:bg-orange-700 active:bg-orange-800'
-                    : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
+                    ? 'bg-orange-600 shadow-orange-900/20 hover:bg-orange-700 active:bg-orange-800'
+                    : 'bg-emerald-600 shadow-emerald-900/20 hover:bg-emerald-700 active:bg-emerald-800'
                 }`}
               >
                 {saving ? (
@@ -548,7 +563,7 @@ export default function TransactionModal({
             </div>
           </form>
         )}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   )
 }

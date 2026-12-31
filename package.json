@@ -13,9 +13,11 @@
     "@supabase/supabase-js": "^2.121.0",
     "@tailwindcss/vite": "^4.3.5",
     "lucide-react": "^1.98.0",
+    "motion": "^15.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",
+    "react-to-print": "^3.3.0",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {

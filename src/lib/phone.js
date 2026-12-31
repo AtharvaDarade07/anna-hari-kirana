@@ -115,13 +115,31 @@ export function buildNotificationMessage({
   note = '',
   paymentMode = 'cash',
   lang = 'mr',
+  shareToken = '',
+  accessCode = '',
 } = {}) {
   const safeLang = lang === 'en' ? 'en' : 'mr'
   const customerName = String(name ?? '').trim() || (safeLang === 'en' ? 'Customer' : 'ग्राहक')
   const cleanNote = String(note ?? '').trim()
+  const cleanToken = String(shareToken ?? '').trim()
+  const cleanCode = String(accessCode ?? '').trim()
   const formattedAmount = formatINR(Math.abs(roundMoney(amount)))
   const balanceLine = formatBalanceLine(totalBalance, safeLang)
   const bal = roundMoney(totalBalance)
+
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : ''
+  const portalUrl = cleanToken ? `${origin}/c/${cleanToken}` : ''
+  const portalLines =
+    safeLang === 'en'
+      ? [
+          portalUrl ? `View your khata online: ${portalUrl}` : null,
+          cleanCode ? `Khata Code (for /check): ${cleanCode}` : null,
+        ].filter(Boolean)
+      : [
+          portalUrl ? `ऑनलाईन खाते पहा: ${portalUrl}` : null,
+          cleanCode ? `खाते कोड: ${cleanCode}` : null,
+        ].filter(Boolean)
 
   if (safeLang === 'en') {
     const greeting = `Namaskar ${customerName},`
@@ -133,6 +151,7 @@ export function buildNotificationMessage({
         `Udhaari entry added: ${formattedAmount}`,
         cleanNote ? `Note: ${cleanNote}` : null,
         balanceLine,
+        ...portalLines,
         footer,
       ].filter(Boolean)
       return lines.join('\n')
@@ -145,6 +164,7 @@ export function buildNotificationMessage({
         `Payment received: ${formattedAmount} (${modeLabel})`,
         cleanNote ? `Note: ${cleanNote}` : null,
         balanceLine,
+        ...portalLines,
         'Thank you!',
         footer,
       ].filter(Boolean)
@@ -157,6 +177,7 @@ export function buildNotificationMessage({
         greeting,
         `Gentle reminder from Anna Hari Kirana.`,
         balanceLine,
+        ...portalLines,
         'Please clear it at your convenience. Thank you!',
         footer,
       ].join('\n')
@@ -166,6 +187,7 @@ export function buildNotificationMessage({
         greeting,
         `Account update from Anna Hari Kirana.`,
         balanceLine,
+        ...portalLines,
         'Thank you!',
         footer,
       ].join('\n')
@@ -174,6 +196,7 @@ export function buildNotificationMessage({
       greeting,
       `Account update from Anna Hari Kirana.`,
       balanceLine,
+      ...portalLines,
       'Thank you for your prompt payments!',
       footer,
     ].join('\n')
@@ -189,6 +212,7 @@ export function buildNotificationMessage({
       `उधारी नोंद: ${formattedAmount}`,
       cleanNote ? `तपशील: ${cleanNote}` : null,
       balanceLine,
+      ...portalLines,
       footer,
     ].filter(Boolean)
     return lines.join('\n')
@@ -201,6 +225,7 @@ export function buildNotificationMessage({
       `जमा रक्कम प्राप्त: ${formattedAmount} (${modeLabel})`,
       cleanNote ? `तपशील: ${cleanNote}` : null,
       balanceLine,
+      ...portalLines,
       'धन्यवाद!',
       footer,
     ].filter(Boolean)
@@ -213,6 +238,7 @@ export function buildNotificationMessage({
       greeting,
       'अण्णा हरी किराणा कडून उधारीची नम्र आठवण.',
       balanceLine,
+      ...portalLines,
       'कृपया आपल्या सोयीने रक्कम जमा करावी. धन्यवाद!',
       footer,
     ].join('\n')
@@ -222,6 +248,7 @@ export function buildNotificationMessage({
       greeting,
       'अण्णा हरी किराणा — आपल्या खात्याचा तपशील.',
       balanceLine,
+      ...portalLines,
       'धन्यवाद!',
       footer,
     ].join('\n')
@@ -230,6 +257,7 @@ export function buildNotificationMessage({
     greeting,
     'अण्णा हरी किराणा — आपल्या खात्याचा तपशील.',
     balanceLine,
+    ...portalLines,
     'वेळेवर रक्कम जमा केल्याबद्दल धन्यवाद!',
     footer,
   ].join('\n')

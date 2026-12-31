@@ -1,0 +1,35 @@
+export const storeInfo = {
+  name: 'Anna Hari Kirana',
+  marathiName: 'अण्णा हरी किराणा',
+  location: 'Saikheda, Tal. Niphad, Dist. Nashik, Maharashtra',
+  storyTitle: 'अण्णा हरींची यशोगाथा',
+  owners: [
+    {
+      name: 'Mr. Sudhakar Anna Aghav',
+      marathiName: 'श्री. सुधाकर अण्णा आघाव',
+      role: 'Founder & Proprietor',
+      initials: 'SA',
+      photoUrl: null,
+      phone: null,
+      bio: 'Guiding Anna Hari Kirana with honesty, warmth, and everyday trust for families across Saikheda.',
+    },
+    {
+      name: 'Mr. Ravindra Sudhakar Aghav',
+      marathiName: 'श्री. रवींद्र सुधाकर आघाव',
+      role: 'Owner & Operations',
+      initials: 'RA',
+      photoUrl: null,
+      phone: null,
+      bio: 'Overseeing daily store quality, fair pricing, and welcoming counter service for the community.',
+    },
+    {
+      name: 'Mr. Dhananjay Sudhakar Aghav',
+      marathiName: 'श्री. धनंजय सुधाकर आघाव',
+      role: 'Owner & Digital Khata',
+      initials: 'DA',
+      photoUrl: null,
+      phone: null,
+      bio: 'Driving community storytelling and transparent digital udhaari tracking for every household.',
+    },
+  ],
+}

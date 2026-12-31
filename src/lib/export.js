@@ -3,6 +3,33 @@ import { formatDisplayDateTime, getTodayISTDateString } from './date.js'
 const UTF8_BOM = '\uFEFF'
 const FORMULA_PREFIX_REGEX = /^[=+\-@\t\r]/
 
+/**
+ * Sanitize a string for safe use as a CSV filename or PDF document title.
+ * Preserves Unicode / Marathi Devanagari letters while stripping filesystem-unsafe characters.
+ */
+export function sanitizeFileName(str, fallback = 'export') {
+  const withoutControls = Array.from(String(str ?? ''))
+    .filter((ch) => ch.charCodeAt(0) >= 32)
+    .join('')
+
+  const cleaned = withoutControls
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[<>:"/\\|?*]+/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 64)
+
+  return cleaned || fallback
+}
+
+function normalizeCsvFilename(filename, fallbackBase) {
+  if (!filename) return `${sanitizeFileName(fallbackBase)}.csv`
+  const hasExt = filename.toLowerCase().endsWith('.csv')
+  const base = hasExt ? filename.slice(0, -4) : filename
+  return `${sanitizeFileName(base, fallbackBase)}.csv`
+}
+
 function escapeCsvCell(raw) {
   const str = String(raw)
   if (/[",\r\n]/.test(str)) {
@@ -56,7 +83,8 @@ function triggerFileDownload(content, filename, mimeType) {
  * Download customers list as an Excel-safe UTF-8 (with BOM) CSV file.
  */
 export function downloadCustomersCSV(customers = [], filename) {
-  const safeFilename = filename || `anna-hari-kirana-customers-${getTodayISTDateString()}.csv`
+  const fallbackBase = `anna-hari-kirana-customers-${getTodayISTDateString()}`
+  const safeFilename = normalizeCsvFilename(filename, fallbackBase)
   const headers = [
     'ID',
     'Name',
@@ -87,7 +115,8 @@ export function downloadCustomersCSV(customers = [], filename) {
  * Download transactions or a single-customer statement as an Excel-safe UTF-8 CSV file.
  */
 export function downloadTransactionsCSV(transactions = [], filename) {
-  const safeFilename = filename || `anna-hari-kirana-transactions-${getTodayISTDateString()}.csv`
+  const fallbackBase = `anna-hari-kirana-transactions-${getTodayISTDateString()}`
+  const safeFilename = normalizeCsvFilename(filename, fallbackBase)
   const headers = [
     'ID',
     'Date & Time (IST)',
@@ -105,7 +134,13 @@ export function downloadTransactionsCSV(transactions = [], filename) {
     csvText(t.occurred_at ? formatDisplayDateTime(t.occurred_at) : ''),
     csvText(t.customer_name ?? t.customers?.name ?? ''),
     csvText(t.customer_phone ?? t.customers?.phone ?? ''),
-    csvText(t.type === 'credit' ? 'Credit Given' : t.type === 'payment' ? 'Payment Received' : t.type ?? ''),
+    csvText(
+      t.type === 'credit'
+        ? 'Credit Given'
+        : t.type === 'payment'
+          ? 'Payment Received'
+          : t.type ?? ''
+    ),
     csvNumber(t.amount),
     csvText(t.payment_mode ?? ''),
     csvText(t.note ?? ''),
@@ -114,26 +149,4 @@ export function downloadTransactionsCSV(transactions = [], filename) {
 
   const csv = buildCSV(headers, rows)
   triggerFileDownload(csv, safeFilename, 'text/csv;charset=utf-8;')
-}
-
-/**
- * Download a full JSON backup containing customers and transactions.
- */
-export function downloadFullJSONBackup({ customers = [], transactions = [] } = {}, filename) {
-  const todayIST = getTodayISTDateString()
-  const safeFilename = filename || `anna-hari-kirana-backup-${todayIST}.json`
-  const payload = {
-    app: 'anna-hari-kirana',
-    storeName: 'Anna Hari Kirana',
-    version: '1.0',
-    exportedAt: new Date().toISOString(),
-    exportedDateIST: todayIST,
-    customers,
-    transactions,
-  }
-  triggerFileDownload(
-    JSON.stringify(payload, null, 2),
-    safeFilename,
-    'application/json;charset=utf-8;'
-  )
 }

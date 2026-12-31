@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { motion } from 'motion/react'
 import {
   AlertCircle,
   ArrowDownLeft,
@@ -7,25 +8,31 @@ import {
   Calendar,
   CheckCircle2,
   Download,
-  FileJson,
   FileSpreadsheet,
+  FileText,
   Info,
   Loader2,
   LogOut,
   RefreshCw,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { useReactToPrint } from 'react-to-print'
+import PrintableStatement, { ExportButtons } from '../components/PrintableStatement.jsx'
+import AmbientBackground from '../components/ui/AmbientBackground.jsx'
+import AnimatedNumber from '../components/ui/AnimatedNumber.jsx'
+import PageTransition from '../components/ui/PageTransition.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useLang } from '../context/LangContext.jsx'
 import {
+  formatDisplayDate,
   formatDisplayDateTime,
   getISTDayBounds,
   getTodayISTDateString,
 } from '../lib/date.js'
 import {
   downloadCustomersCSV,
-  downloadFullJSONBackup,
   downloadTransactionsCSV,
+  sanitizeFileName,
 } from '../lib/export.js'
 import { formatINR } from '../lib/phone.js'
 import { supabase } from '../lib/supabase.js'
@@ -59,10 +66,6 @@ function summarizeTransactions(rows) {
   }
 }
 
-/**
- * Fetch all rows from a Supabase query builder in pages of 1,000 so default
- * server limits never silently truncate reports or backups.
- */
 async function fetchAllPaginated(buildPageQuery) {
   const allRows = []
   let from = 0
@@ -88,22 +91,36 @@ export default function BackupReports() {
   const [activeTodayIST, setActiveTodayIST] = useState(initialTodayIST)
   const defaultMonthStart = `${initialTodayIST.slice(0, 7)}-01`
 
-  // Today's activity state
   const [todayRows, setTodayRows] = useState([])
   const [todayLoading, setTodayLoading] = useState(true)
   const [todayError, setTodayError] = useState('')
 
-  // Date range summary state
   const [fromDate, setFromDate] = useState(defaultMonthStart)
   const [toDate, setToDate] = useState(initialTodayIST)
   const [rangeRows, setRangeRows] = useState([])
   const [rangeLoading, setRangeLoading] = useState(true)
   const [rangeError, setRangeError] = useState('')
 
-  // Backup action state
-  const [activeBackup, setActiveBackup] = useState('') // 'customers' | 'transactions' | 'json' | ''
-  const [backupMessage, setBackupMessage] = useState('')
-  const [backupError, setBackupError] = useState('')
+  const [activeExport, setActiveExport] = useState('') // 'customers' | 'transactions' | 'pdf' | 'range-pdf' | ''
+  const [exportMessage, setExportMessage] = useState('')
+  const [exportError, setExportError] = useState('')
+  const [pdfPayload, setPdfPayload] = useState({
+    customers: [],
+    transactions: [],
+    totalPending: 0,
+    dateRangeLabel: '',
+  })
+  const reportPrintRef = useRef(null)
+
+  const triggerReportPrint = useReactToPrint({
+    contentRef: reportPrintRef,
+    documentTitle: sanitizeFileName(
+      `Anna-Hari-Kirana-Report-${fromDate}-to-${toDate}`,
+      'Anna-Hari-Kirana-Report'
+    ),
+    onAfterPrint: () => setActiveExport(''),
+    onPrintError: () => setActiveExport(''),
+  })
 
   const loadTodayActivity = useCallback(async () => {
     if (!supabase) {
@@ -191,20 +208,61 @@ export default function BackupReports() {
   const todaySummary = useMemo(() => summarizeTransactions(todayRows), [todayRows])
   const rangeSummary = useMemo(() => summarizeTransactions(rangeRows), [rangeRows])
 
+  const computeTotalPending = (customers) => {
+    let pendingPaise = 0
+    for (const c of customers) {
+      if (!c.is_archived) {
+        const balPaise = toPaise(c.current_balance)
+        if (balPaise > 0) pendingPaise += balPaise
+      }
+    }
+    return fromPaise(pendingPaise)
+  }
+
   const handleExportRangeCSV = () => {
     if (rangeRows.length === 0) return
     const filename = `anna-hari-kirana-transactions-${fromDate}-to-${toDate}.csv`
     downloadTransactionsCSV(rangeRows, filename)
   }
 
+  const handleExportRangePDF = async () => {
+    if (rangeRows.length === 0 || !supabase) return
+    setActiveExport('range-pdf')
+    setExportMessage('')
+    setExportError('')
+    try {
+      const customers = await fetchAllPaginated(() =>
+        supabase
+          .from('customer_balances')
+          .select('*')
+          .order('name', { ascending: true })
+          .order('id', { ascending: true })
+      )
+      setPdfPayload({
+        customers: [],
+        transactions: rangeRows,
+        totalPending: computeTotalPending(customers),
+        dateRangeLabel: `${fromDate} – ${toDate}`,
+      })
+      setTimeout(() => {
+        triggerReportPrint()
+        setTimeout(() => setActiveExport(''), 1200)
+      }, 60)
+    } catch (err) {
+      console.error('[BackupReports] Range PDF failed:', err)
+      setExportError(err?.message || 'Could not prepare range PDF report.')
+      setActiveExport('')
+    }
+  }
+
   const handleDownloadCustomersCSV = async () => {
     if (!supabase) {
-      setBackupError('App is not configured. Missing Supabase environment variables.')
+      setExportError('App is not configured. Missing Supabase environment variables.')
       return
     }
-    setActiveBackup('customers')
-    setBackupMessage('')
-    setBackupError('')
+    setActiveExport('customers')
+    setExportMessage('')
+    setExportError('')
     try {
       const customers = await fetchAllPaginated(() =>
         supabase
@@ -214,23 +272,23 @@ export default function BackupReports() {
           .order('id', { ascending: true })
       )
       downloadCustomersCSV(customers)
-      setBackupMessage(`Downloaded ${customers.length} customers as CSV.`)
+      setExportMessage(`Downloaded ${customers.length} customers as CSV.`)
     } catch (err) {
       console.error('[BackupReports] Customers CSV failed:', err)
-      setBackupError(err?.message || 'Could not download customers CSV.')
+      setExportError(err?.message || 'Could not download customers CSV.')
     } finally {
-      setActiveBackup('')
+      setActiveExport('')
     }
   }
 
   const handleDownloadAllTransactionsCSV = async () => {
     if (!supabase) {
-      setBackupError('App is not configured. Missing Supabase environment variables.')
+      setExportError('App is not configured. Missing Supabase environment variables.')
       return
     }
-    setActiveBackup('transactions')
-    setBackupMessage('')
-    setBackupError('')
+    setActiveExport('transactions')
+    setExportMessage('')
+    setExportError('')
     try {
       const transactions = await fetchAllPaginated(() =>
         supabase
@@ -244,23 +302,23 @@ export default function BackupReports() {
         transactions,
         `anna-hari-kirana-all-transactions-${getTodayISTDateString()}.csv`
       )
-      setBackupMessage(`Downloaded ${transactions.length} transactions as CSV.`)
+      setExportMessage(`Downloaded ${transactions.length} transactions as CSV.`)
     } catch (err) {
       console.error('[BackupReports] Transactions CSV failed:', err)
-      setBackupError(err?.message || 'Could not download transactions CSV.')
+      setExportError(err?.message || 'Could not download transactions CSV.')
     } finally {
-      setActiveBackup('')
+      setActiveExport('')
     }
   }
 
-  const handleDownloadJSONBackup = async () => {
+  const handleDownloadFullReportPDF = async () => {
     if (!supabase) {
-      setBackupError('App is not configured. Missing Supabase environment variables.')
+      setExportError('App is not configured. Missing Supabase environment variables.')
       return
     }
-    setActiveBackup('json')
-    setBackupMessage('')
-    setBackupError('')
+    setActiveExport('pdf')
+    setExportMessage('')
+    setExportError('')
     try {
       const [customers, transactions] = await Promise.all([
         fetchAllPaginated(() =>
@@ -273,74 +331,93 @@ export default function BackupReports() {
         fetchAllPaginated(() =>
           supabase
             .from('transactions')
-            .select('*')
+            .select('*, customers(name, phone)')
             .order('occurred_at', { ascending: true })
             .order('created_at', { ascending: true })
             .order('id', { ascending: true })
         ),
       ])
-      downloadFullJSONBackup({ customers, transactions })
-      setBackupMessage(
-        `Downloaded full JSON backup (${customers.length} customers, ${transactions.length} transactions).`
-      )
+
+      const firstDate = transactions[0]?.occurred_at
+        ? formatDisplayDate(transactions[0].occurred_at)
+        : formatDisplayDate(new Date().toISOString())
+      const lastDate = transactions[transactions.length - 1]?.occurred_at
+        ? formatDisplayDate(transactions[transactions.length - 1].occurred_at)
+        : formatDisplayDate(new Date().toISOString())
+
+      setPdfPayload({
+        customers,
+        transactions,
+        totalPending: computeTotalPending(customers),
+        dateRangeLabel:
+          transactions.length > 0 ? `${firstDate} – ${lastDate}` : `As of ${lastDate}`,
+      })
+
+      setTimeout(() => {
+        triggerReportPrint()
+        setExportMessage(
+          `Prepared A4 PDF report (${customers.length} customers, ${transactions.length} transactions).`
+        )
+        setTimeout(() => setActiveExport(''), 1200)
+      }, 60)
     } catch (err) {
-      console.error('[BackupReports] JSON backup failed:', err)
-      setBackupError(err?.message || 'Could not download full JSON backup.')
-    } finally {
-      setActiveBackup('')
+      console.error('[BackupReports] Report PDF failed:', err)
+      setExportError(err?.message || 'Could not prepare PDF report.')
+      setActiveExport('')
     }
   }
 
-  const isBackingUp = Boolean(activeBackup)
+  const isExporting = Boolean(activeExport)
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900">
-      {/* Top Header */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2 px-2.5 sm:px-4">
+    <div className="relative min-h-dvh overflow-x-clip bg-cream text-slate-900">
+      <AmbientBackground />
+
+      {/* Glass Header */}
+      <header className="sticky top-0 z-20 border-b border-brand-900/10 bg-cream/85 backdrop-blur-md">
+        <div className="mx-auto flex h-15 max-w-3xl items-center justify-between gap-2 px-2.5 sm:px-4">
           <div className="flex min-w-0 items-center gap-1.5">
             <Link
-              to="/"
+              to="/owner"
               aria-label="Back to Dashboard"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-brand-950 transition-colors hover:bg-brand-900/5"
             >
               <ArrowLeft className="h-5 w-5" aria-hidden="true" />
             </Link>
-            <h1 className="truncate text-sm font-bold text-slate-900 sm:text-base">
-              Reports &amp; Backup
+            <h1 className="truncate text-sm font-extrabold text-brand-950 sm:text-base">
+              Reports &amp; Export
             </h1>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <div
-              className="flex h-9 items-center rounded-full border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold"
+              className="flex h-9 items-center rounded-full border border-brand-900/15 bg-white/80 p-0.5 text-[11px] font-bold"
               role="group"
               aria-label="WhatsApp message language"
             >
-              <button
-                type="button"
-                onClick={() => setLang('mr')}
-                aria-pressed={lang === 'mr'}
-                className={`flex h-full items-center rounded-full px-2.5 transition-colors ${
-                  lang === 'mr'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                MR
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                aria-pressed={lang === 'en'}
-                className={`flex h-full items-center rounded-full px-2.5 transition-colors ${
-                  lang === 'en'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                EN
-              </button>
+              {['mr', 'en'].map((code) => {
+                const active = lang === code
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setLang(code)}
+                    aria-pressed={active}
+                    className={`relative flex h-full items-center rounded-full px-2.5 uppercase transition-colors ${
+                      active ? 'text-white' : 'text-slate-600 hover:text-brand-950'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="reports-lang-pill"
+                        transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                        className="absolute inset-0 -z-10 rounded-full bg-brand-900 shadow-xs"
+                      />
+                    )}
+                    {code}
+                  </button>
+                )
+              })}
             </div>
 
             <button
@@ -348,7 +425,7 @@ export default function BackupReports() {
               onClick={signOut}
               aria-label="Sign Out"
               title="Sign Out"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-red-50 hover:text-red-700"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-brand-900/15 bg-white/85 text-slate-700 transition-colors hover:bg-red-50 hover:text-red-700"
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -356,333 +433,359 @@ export default function BackupReports() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl space-y-5 px-3 pb-10 pt-4 sm:px-4">
-        {/* 1. Today's Activity (IST) */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Today&apos;s Activity (IST)
-              </h2>
-              <p className="text-xs text-slate-500">{activeTodayIST}</p>
-            </div>
-            <button
-              type="button"
-              onClick={loadTodayActivity}
-              disabled={todayLoading}
-              aria-label="Refresh today's activity"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${todayLoading ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-
-          {todayError ? (
-            <div
-              role="alert"
-              className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{todayError}</span>
-            </div>
-          ) : (
-            <>
-              <div className="mt-3 grid grid-cols-2 gap-2.5">
-                <div className="rounded-xl border border-orange-200 bg-orange-50/70 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-orange-800">
-                      Credit Given
-                    </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-orange-600" aria-hidden="true" />
-                  </div>
-                  <p className="mt-1 text-xl font-bold tabular-nums text-orange-700">
-                    {todayLoading ? '—' : formatINR(todaySummary.credit)}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-emerald-800">
-                      Payments Received
-                    </span>
-                    <ArrowDownLeft className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                  </div>
-                  <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700">
-                    {todayLoading ? '—' : formatINR(todaySummary.payment)}
-                  </p>
-                </div>
+      <PageTransition>
+        <main className="mx-auto max-w-3xl space-y-5 px-3 pb-16 pt-4 sm:px-4">
+          {/* 1. Today's Activity (IST) */}
+          <section className="rounded-3xl border border-brand-900/10 bg-white/85 p-4 shadow-sm backdrop-blur-sm sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold text-brand-950">
+                  Today&apos;s Activity (IST)
+                </h2>
+                <p className="text-xs text-slate-500">{activeTodayIST}</p>
               </div>
+              <button
+                type="button"
+                onClick={loadTodayActivity}
+                disabled={todayLoading}
+                aria-label="Refresh today's activity"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-brand-900/15 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${todayLoading ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
 
-              <div className="mt-3">
-                {todayLoading ? (
-                  <div className="space-y-2 py-2" aria-busy="true">
-                    <div className="h-14 animate-pulse rounded-xl bg-slate-100" />
-                    <div className="h-14 animate-pulse rounded-xl bg-slate-100" />
+            {todayError ? (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{todayError}</span>
+              </div>
+            ) : (
+              <>
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                  <div className="rounded-2xl border border-saffron-500/30 bg-orange-50/60 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-orange-800">
+                        Credit Given
+                      </span>
+                      <ArrowUpRight className="h-3.5 w-3.5 text-orange-600" aria-hidden="true" />
+                    </div>
+                    <p className="mt-1 text-2xl font-extrabold text-orange-700">
+                      {todayLoading ? '—' : <AnimatedNumber value={todaySummary.credit} />}
+                    </p>
                   </div>
-                ) : todayRows.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500">
-                    No transactions recorded today yet.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                    {todayRows.map((tx) => {
-                      const isCredit = tx.type === 'credit'
-                      const custName = tx.customers?.name ?? 'Unknown Customer'
-                      const custPhone = tx.customers?.phone ?? ''
-                      return (
-                        <li key={tx.id}>
-                          <Link
-                            to={`/customer/${tx.customer_id}`}
-                            className="flex items-center justify-between gap-2.5 px-3 py-3 transition-colors hover:bg-slate-50 active:bg-slate-100"
+
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-emerald-800">
+                        Payments Received
+                      </span>
+                      <ArrowDownLeft className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    </div>
+                    <p className="mt-1 text-2xl font-extrabold text-emerald-700">
+                      {todayLoading ? '—' : <AnimatedNumber value={todaySummary.payment} />}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  {todayLoading ? (
+                    <div className="space-y-2 py-2" aria-busy="true">
+                      <div className="ahk-shimmer h-14 rounded-2xl" />
+                      <div className="ahk-shimmer h-14 rounded-2xl" />
+                    </div>
+                  ) : todayRows.length === 0 ? (
+                    <p className="rounded-2xl border border-dashed border-slate-300 bg-cream/60 py-6 text-center text-xs text-slate-500">
+                      No transactions recorded today yet.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                      {todayRows.map((tx, idx) => {
+                        const isCredit = tx.type === 'credit'
+                        const custName = tx.customers?.name ?? 'Unknown Customer'
+                        const custPhone = tx.customers?.phone ?? ''
+                        return (
+                          <motion.li
+                            key={tx.id}
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.22, delay: Math.min(idx * 0.025, 0.25) }}
                           >
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-semibold text-slate-900">
-                                {custName}
-                              </p>
-                              <p className="truncate text-xs text-slate-500">
-                                {custPhone ? `+91 ${custPhone} · ` : ''}
-                                {formatDisplayDateTime(tx.occurred_at)}
-                              </p>
-                              {tx.note && (
-                                <p className="mt-0.5 truncate text-xs text-slate-600">
-                                  {tx.note}
+                            <Link
+                              to={`/owner/customer/${tx.customer_id}`}
+                              className="flex items-center justify-between gap-2.5 px-3.5 py-3 transition-colors hover:bg-cream active:bg-slate-100"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-bold text-brand-950">
+                                  {custName}
                                 </p>
-                              )}
-                            </div>
+                                <p className="truncate text-xs text-slate-500">
+                                  {custPhone ? `+91 ${custPhone} · ` : ''}
+                                  {formatDisplayDateTime(tx.occurred_at)}
+                                </p>
+                                {tx.note && (
+                                  <p className="mt-0.5 truncate text-xs text-slate-600">
+                                    {tx.note}
+                                  </p>
+                                )}
+                              </div>
 
-                            <div className="shrink-0 text-right">
-                              <p
-                                className={`text-sm font-bold tabular-nums ${
-                                  isCredit ? 'text-orange-600' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isCredit ? '+' : '−'} {formatINR(tx.amount)}
-                              </p>
-                              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                                {isCredit ? 'Given' : tx.payment_mode || 'Received'}
-                              </p>
-                            </div>
-                          </Link>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </div>
-            </>
-          )}
-        </section>
+                              <div className="shrink-0 text-right">
+                                <p
+                                  className={`text-sm font-extrabold tabular-nums ${
+                                    isCredit ? 'text-orange-600' : 'text-emerald-600'
+                                  }`}
+                                >
+                                  {isCredit ? '+' : '−'} {formatINR(tx.amount)}
+                                </p>
+                                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                                  {isCredit ? 'Given' : tx.payment_mode || 'Received'}
+                                </p>
+                              </div>
+                            </Link>
+                          </motion.li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
 
-        {/* 2. Date Range Summary */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-            <h2 className="text-base font-bold text-slate-900">
-              Date Range Summary
-            </h2>
-          </div>
-
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
-            <div className="min-w-0">
-              <label
-                htmlFor="range-from"
-                className="mb-1 block text-xs font-medium text-slate-600"
-              >
-                From Date (IST)
-              </label>
-              <input
-                id="range-from"
-                type="date"
-                value={fromDate}
-                max={toDate || activeTodayIST}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 text-[13px] text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 sm:px-3 sm:text-sm"
-              />
+          {/* 2. Date Range Summary */}
+          <section className="rounded-3xl border border-brand-900/10 bg-white/85 p-4 shadow-sm backdrop-blur-sm sm:p-5">
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-brand-700" aria-hidden="true" />
+              <h2 className="text-base font-extrabold text-brand-950">
+                Date Range Summary
+              </h2>
             </div>
 
-            <div className="min-w-0">
-              <label
-                htmlFor="range-to"
-                className="mb-1 block text-xs font-medium text-slate-600"
-              >
-                To Date (IST)
-              </label>
-              <input
-                id="range-to"
-                type="date"
-                value={toDate}
-                min={fromDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 text-[13px] text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 sm:px-3 sm:text-sm"
-              />
-            </div>
-          </div>
-
-          {rangeError ? (
-            <div
-              role="alert"
-              className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{rangeError}</span>
-            </div>
-          ) : (
-            <>
-              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-medium text-slate-500">
-                    Credit Given
-                  </p>
-                  <p className="mt-0.5 text-lg font-bold tabular-nums text-orange-600">
-                    {rangeLoading ? '—' : formatINR(rangeSummary.credit)}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-medium text-slate-500">
-                    Payments Received
-                  </p>
-                  <p className="mt-0.5 text-lg font-bold tabular-nums text-emerald-600">
-                    {rangeLoading ? '—' : formatINR(rangeSummary.payment)}
-                  </p>
-                </div>
-
-                <div className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:col-span-1">
-                  <p className="text-[11px] font-medium text-slate-500">
-                    Net Change
-                  </p>
-                  <p
-                    className={`mt-0.5 text-lg font-bold tabular-nums ${
-                      rangeSummary.net > 0
-                        ? 'text-orange-700'
-                        : rangeSummary.net < 0
-                          ? 'text-emerald-700'
-                          : 'text-slate-700'
-                    }`}
-                  >
-                    {rangeLoading
-                      ? '—'
-                      : `${rangeSummary.net > 0 ? '+' : rangeSummary.net < 0 ? '−' : ''}${formatINR(
-                          Math.abs(rangeSummary.net)
-                        )}`}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-slate-500">
-                  {rangeLoading
-                    ? 'Calculating…'
-                    : `${rangeSummary.count} ${
-                        rangeSummary.count === 1 ? 'transaction' : 'transactions'
-                      } in selected range`}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleExportRangeCSV}
-                  disabled={rangeLoading || rangeSummary.count === 0}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <div className="min-w-0">
+                <label
+                  htmlFor="range-from"
+                  className="mb-1 block text-xs font-semibold text-slate-600"
                 >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Export Range CSV
-                </button>
+                  From Date (IST)
+                </label>
+                <input
+                  id="range-from"
+                  type="date"
+                  value={fromDate}
+                  max={toDate || activeTodayIST}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 text-[13px] text-slate-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-700/20 sm:px-3 sm:text-sm"
+                />
               </div>
-            </>
-          )}
-        </section>
 
-        {/* 3. One-Click Full Backups */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <h2 className="text-base font-bold text-slate-900">
-            One-Click Full Backups
-          </h2>
-
-          <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-            <p>
-              <strong>Reminder:</strong> Supabase Free does not run automatic daily
-              backups. Downloading a weekly JSON or CSV copy keeps your Anna Hari
-              Kirana khata safe.
-            </p>
-          </div>
-
-          <div className="mt-3.5 space-y-2.5">
-            <button
-              type="button"
-              onClick={handleDownloadCustomersCSV}
-              disabled={isBackingUp}
-              className="flex h-12 w-full items-center justify-between rounded-xl border border-slate-300 bg-white px-4 text-left text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <span className="flex items-center gap-2.5">
-                <FileSpreadsheet className="h-5 w-5 text-emerald-600" aria-hidden="true" />
-                <span>Download Customers CSV</span>
-              </span>
-              {activeBackup === 'customers' ? (
-                <Loader2 className="h-4 w-4 animate-spin text-emerald-600" aria-hidden="true" />
-              ) : (
-                <Download className="h-4 w-4 text-slate-500" aria-hidden="true" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadAllTransactionsCSV}
-              disabled={isBackingUp}
-              className="flex h-12 w-full items-center justify-between rounded-xl border border-slate-300 bg-white px-4 text-left text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <span className="flex items-center gap-2.5">
-                <FileSpreadsheet className="h-5 w-5 text-orange-600" aria-hidden="true" />
-                <span>Download All Transactions CSV</span>
-              </span>
-              {activeBackup === 'transactions' ? (
-                <Loader2 className="h-4 w-4 animate-spin text-orange-600" aria-hidden="true" />
-              ) : (
-                <Download className="h-4 w-4 text-slate-500" aria-hidden="true" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadJSONBackup}
-              disabled={isBackingUp}
-              className="flex h-12 w-full items-center justify-between rounded-xl bg-emerald-600 px-4 text-left text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 active:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              <span className="flex items-center gap-2.5">
-                <FileJson className="h-5 w-5" aria-hidden="true" />
-                <span>Download Full JSON Backup</span>
-              </span>
-              {activeBackup === 'json' ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Download className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-
-          {backupMessage && (
-            <div
-              role="status"
-              className="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-              <span>{backupMessage}</span>
+              <div className="min-w-0">
+                <label
+                  htmlFor="range-to"
+                  className="mb-1 block text-xs font-semibold text-slate-600"
+                >
+                  To Date (IST)
+                </label>
+                <input
+                  id="range-to"
+                  type="date"
+                  value={toDate}
+                  min={fromDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 text-[13px] text-slate-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-700/20 sm:px-3 sm:text-sm"
+                />
+              </div>
             </div>
-          )}
 
-          {backupError && (
-            <div
-              role="alert"
-              className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{backupError}</span>
+            {rangeError ? (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{rangeError}</span>
+              </div>
+            ) : (
+              <>
+                <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  <div className="rounded-2xl border border-slate-200 bg-cream p-3">
+                    <p className="text-[11px] font-medium text-slate-500">Credit Given</p>
+                    <p className="mt-0.5 text-lg font-extrabold text-orange-600">
+                      {rangeLoading ? '—' : <AnimatedNumber value={rangeSummary.credit} />}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-cream p-3">
+                    <p className="text-[11px] font-medium text-slate-500">
+                      Payments Received
+                    </p>
+                    <p className="mt-0.5 text-lg font-extrabold text-emerald-700">
+                      {rangeLoading ? '—' : <AnimatedNumber value={rangeSummary.payment} />}
+                    </p>
+                  </div>
+
+                  <div className="col-span-2 rounded-2xl border border-slate-200 bg-cream p-3 sm:col-span-1">
+                    <p className="text-[11px] font-medium text-slate-500">Net Change</p>
+                    <p
+                      className={`mt-0.5 text-lg font-extrabold ${
+                        rangeSummary.net > 0
+                          ? 'text-orange-700'
+                          : rangeSummary.net < 0
+                            ? 'text-emerald-700'
+                            : 'text-slate-700'
+                      }`}
+                    >
+                      {rangeLoading ? (
+                        '—'
+                      ) : (
+                        <AnimatedNumber
+                          value={Math.abs(rangeSummary.net)}
+                          prefix={
+                            rangeSummary.net > 0
+                              ? '+'
+                              : rangeSummary.net < 0
+                                ? '−'
+                                : ''
+                          }
+                        />
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                  <p className="text-xs text-slate-500">
+                    {rangeLoading
+                      ? 'Calculating…'
+                      : `${rangeSummary.count} ${
+                          rangeSummary.count === 1 ? 'transaction' : 'transactions'
+                        } in range`}
+                  </p>
+                  <ExportButtons
+                    onPDF={handleExportRangePDF}
+                    onCSV={handleExportRangeCSV}
+                    pdfLoading={activeExport === 'range-pdf'}
+                    disabled={rangeLoading || rangeSummary.count === 0}
+                    pdfLabel="Range PDF"
+                    csvLabel="Range CSV"
+                  />
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* 3. Full Exports (PDF & CSV Only) */}
+          <section className="rounded-3xl border border-brand-900/10 bg-white/85 p-4 shadow-sm backdrop-blur-sm sm:p-5">
+            <h2 className="text-base font-extrabold text-brand-950">
+              Full Exports (PDF &amp; CSV)
+            </h2>
+
+            <div className="mt-2.5 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+              <p>
+                <strong>Reminder:</strong> Supabase Free does not run automatic daily
+                backups. Exporting a weekly <strong>PDF</strong> or <strong>CSV</strong>{' '}
+                copy keeps your Anna Hari Kirana khata safe.
+              </p>
             </div>
-          )}
-        </section>
-      </main>
+
+            <div className="mt-3.5 space-y-2.5">
+              <button
+                type="button"
+                onClick={handleDownloadFullReportPDF}
+                disabled={isExporting}
+                className="flex h-12 w-full items-center justify-between rounded-full bg-gradient-to-r from-brand-900 to-brand-700 px-5 text-left text-sm font-bold text-white shadow-md shadow-brand-900/15 transition-all hover:from-brand-950 hover:to-brand-900 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <span className="flex items-center gap-2.5">
+                  <FileText className="h-5 w-5" aria-hidden="true" />
+                  <span>Export Full Report PDF</span>
+                </span>
+                {activeExport === 'pdf' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadCustomersCSV}
+                disabled={isExporting}
+                className="flex h-12 w-full items-center justify-between rounded-full border border-brand-900/15 bg-white px-5 text-left text-sm font-semibold text-brand-950 transition-colors hover:bg-brand-900/5 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span className="flex items-center gap-2.5">
+                  <FileSpreadsheet className="h-5 w-5 text-emerald-700" aria-hidden="true" />
+                  <span>Export Customers CSV</span>
+                </span>
+                {activeExport === 'customers' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-700" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadAllTransactionsCSV}
+                disabled={isExporting}
+                className="flex h-12 w-full items-center justify-between rounded-full border border-brand-900/15 bg-white px-5 text-left text-sm font-semibold text-brand-950 transition-colors hover:bg-brand-900/5 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span className="flex items-center gap-2.5">
+                  <FileSpreadsheet className="h-5 w-5 text-orange-600" aria-hidden="true" />
+                  <span>Export All Transactions CSV</span>
+                </span>
+                {activeExport === 'transactions' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-orange-600" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            {exportMessage && (
+              <div
+                role="status"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
+              >
+                <CheckCircle2
+                  className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+                  aria-hidden="true"
+                />
+                <span>{exportMessage}</span>
+              </div>
+            )}
+
+            {exportError && (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{exportError}</span>
+              </div>
+            )}
+          </section>
+        </main>
+      </PageTransition>
+
+      {/* Hidden A4 Report Print Target */}
+      <div className="hidden">
+        <PrintableStatement
+          ref={reportPrintRef}
+          mode="report"
+          customers={pdfPayload.customers}
+          transactions={pdfPayload.transactions}
+          totalPending={pdfPayload.totalPending}
+          dateRangeLabel={pdfPayload.dateRangeLabel}
+        />
+      </div>
     </div>
   )
 }
